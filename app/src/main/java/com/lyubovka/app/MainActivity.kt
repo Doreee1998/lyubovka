@@ -5,15 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +40,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,11 +73,14 @@ private val DarkColors = darkColorScheme(
 )
 
 @Composable
-private fun Lyubovka(model: ChatViewModel = viewModel()) {
+internal fun Lyubovka(model: ChatViewModel = viewModel(), auth: AuthViewModel = viewModel()) {
     val systemDark = isSystemInDarkTheme()
     var overrideDark by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val dark = overrideDark ?: systemDark
-    BackHandler(enabled = model.opened.value) { model.opened.value = false }
+    val authenticated = auth.state is AuthState.Authenticated
+    fun logout() { model.clear(); auth.signOut() }
+    BackHandler(enabled = authenticated) { logout() }
+    LaunchedEffect(authenticated) { if (!authenticated) model.clear() }
     val view = LocalView.current
     SideEffect {
         (view.context as? ComponentActivity)?.let { activity ->
@@ -91,13 +95,10 @@ private fun Lyubovka(model: ChatViewModel = viewModel()) {
     MaterialTheme(colorScheme = scheme) {
         Surface(color = background, modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                AnimatedContent(
-                    targetState = model.opened.value,
-                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
-                    label = "screen"
-                ) { opened ->
-                    if (opened) ChatScreen(model, dark, { overrideDark = !dark })
-                    else Welcome(dark, { overrideDark = !dark }) { model.opened.value = true }
+                if (authenticated) {
+                    ChatScreen(model, dark, { overrideDark = !dark }, ::logout)
+                } else {
+                    LoginScreen(auth.state, auth.configured, dark, { overrideDark = !dark }, auth::signIn)
                 }
             }
         }
@@ -125,51 +126,85 @@ private fun HeartMark(size: Int = 48) {
 }
 
 @Composable
-private fun Welcome(dark: Boolean, onTheme: () -> Unit, onOpen: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(22.dp)) {
+internal fun LoginScreen(
+    state: AuthState, configured: Boolean, dark: Boolean,
+    onTheme: () -> Unit, onLogin: (String, String) -> Unit
+) {
+    var login by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") } // intentionally not saveable
+    val busy = state is AuthState.SigningIn
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             ThemeButton(dark, onTheme)
         }
-        Spacer(Modifier.weight(1f))
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            HeartMark(96)
-            Spacer(Modifier.height(24.dp))
-            Text("Любовка", fontSize = 42.sp, fontWeight = FontWeight.Bold,
-                letterSpacing = (-1.5).sp)
-            Spacer(Modifier.height(8.dp))
-            Text("Ваше пространство для двоих", style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(36.dp))
-            Surface(color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("Предварительная версия", fontWeight = FontWeight.SemiBold)
-                        Text("Вход и синхронизация ещё не подключены.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
+        Spacer(Modifier.height(20.dp))
+        HeartMark(84)
+        Spacer(Modifier.height(18.dp))
+        Text("Любовка", fontSize = 42.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp)
+        Spacer(Modifier.height(8.dp))
+        Text("Ваше пространство для двоих", style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(32.dp))
+        OutlinedTextField(
+            value = login, onValueChange = { if (it.length <= 32) login = it },
+            modifier = Modifier.fillMaxWidth().testTag("login_input"), label = { Text("Логин") },
+            singleLine = true, enabled = !busy && configured,
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false)
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = password, onValueChange = { if (it.length <= 128) password = it },
+            modifier = Modifier.fillMaxWidth().testTag("password_input"), label = { Text("Пароль") },
+            singleLine = true, enabled = !busy && configured, shape = RoundedCornerShape(16.dp),
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+        )
+        Spacer(Modifier.height(16.dp))
+        val error = (state as? AuthState.Error)?.error
+        val description = if (!configured) "Сервер ещё не настроен. Вход закрыт." else when(error) {
+            AuthError.INVALID_LOGIN -> "Проверьте формат логина."
+            AuthError.INVALID_CREDENTIALS, AuthError.NOT_ALLOWED -> "Вход не выполнен. Проверьте данные или доступ."
+            AuthError.RATE_LIMITED -> "Слишком много попыток. Попробуйте позже."
+            AuthError.NETWORK -> "Не удалось подключиться. Проверьте интернет."
+            AuthError.NOT_CONFIGURED -> "Сервер ещё не настроен. Вход закрыт."
+            null -> null
         }
-        Spacer(Modifier.weight(1f))
-        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().height(56.dp)
-            .testTag("open_demo"), shape = RoundedCornerShape(18.dp)) {
-            Text("Открыть демо-чат", fontSize = 16.sp)
+        if (description != null) {
+            Text(description, color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag("auth_error"))
+            Spacer(Modifier.height(12.dp))
         }
-        Spacer(Modifier.height(14.dp))
-        Text("v0.1 · без подключения к интернету",
-            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelMedium)
+        Button(
+            onClick = { val submitted = password; password = ""; onLogin(login, submitted) },
+            enabled = configured && !busy && login.isNotBlank() && password.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(56.dp).testTag("login_button"),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary)
+            else Text("Войти", fontSize = 16.sp)
+        }
+        Spacer(Modifier.height(22.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Lock, null, Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text("Регистрация закрыта · два аккаунта", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium)
+        }
+        Spacer(Modifier.height(18.dp))
+        Text("v0.2 · авторизация", color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall)
     }
 }
 
 @Composable
-private fun ChatScreen(model: ChatViewModel, dark: Boolean, onTheme: () -> Unit) {
+private fun ChatScreen(model: ChatViewModel, dark: Boolean, onTheme: () -> Unit, onLogout: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val listState = rememberLazyListState()
     var menu by remember { mutableStateOf(false) }
@@ -182,15 +217,15 @@ private fun ChatScreen(model: ChatViewModel, dark: Boolean, onTheme: () -> Unit)
         Surface(color = colors.surface) {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { model.opened.value = false }) {
-                    Icon(Icons.Rounded.ArrowBack, "На главный экран")
+                IconButton(onClick = onLogout) {
+                    Icon(Icons.Rounded.ArrowBack, "Выйти из аккаунта")
                 }
                 HeartMark(42)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Любовка", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("Демо · локальный чат", fontSize = 12.sp, color = colors.onSurfaceVariant)
+                    Text("Вход выполнен · демо-чат", fontSize = 12.sp, color = colors.onSurfaceVariant)
                 }
                 IconButton(onClick = { notice = "Голосовые звонки появятся в v0.4." }) {
                     Icon(Icons.Rounded.Phone, "Позвонить")
@@ -203,6 +238,8 @@ private fun ChatScreen(model: ChatViewModel, dark: Boolean, onTheme: () -> Unit)
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Очистить демо-чат") },
                             onClick = { menu = false; confirmClear = true })
+                        DropdownMenuItem(text = { Text("Выйти из аккаунта") },
+                            onClick = { menu = false; onLogout() })
                     }
                 }
             }

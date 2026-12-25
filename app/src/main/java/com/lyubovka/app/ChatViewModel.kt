@@ -7,7 +7,6 @@ import androidx.lifecycle.ViewModel
 internal class ChatViewModel : ViewModel() {
     val messages = mutableStateListOf<ChatMessage>()
     val draft = mutableStateOf("")
-    val opened = mutableStateOf(false)
     private var nextId = 1L
 
     fun updateDraft(value: String) {

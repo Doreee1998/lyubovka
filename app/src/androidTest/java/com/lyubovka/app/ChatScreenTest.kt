@@ -1,26 +1,37 @@
 package com.lyubovka.app
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
 class ChatScreenTest {
-    @get:Rule val rule = createAndroidComposeRule<MainActivity>()
+    @get:Rule val rule = createComposeRule()
 
-    @Test fun sendMessageLocally() {
-        rule.onNodeWithTag("open_demo").performClick()
-        rule.onNodeWithTag("send_button").assertIsNotEnabled()
-        rule.onNodeWithTag("message_input").performTextInput("Привет")
-        rule.onNodeWithTag("send_button").performClick()
-        rule.onNodeWithText("Привет").assertIsDisplayed()
-        rule.onNodeWithText("только локально", substring = true).assertIsDisplayed()
+    @Test fun unconfiguredLoginFailsClosed() {
+        rule.setContent { MaterialTheme { LoginScreen(AuthState.Locked, false, false, {}, { _, _ -> error("must not be called") }) } }
+        rule.onNodeWithTag("login_button").assertIsNotEnabled()
+        rule.onNodeWithTag("auth_error").assertIsDisplayed()
+        rule.onNodeWithTag("messages").assertDoesNotExist()
     }
 
-    @Test fun themeSwitchKeepsDraft() {
-        rule.onNodeWithTag("open_demo").performClick()
-        rule.onNodeWithTag("message_input").performTextInput("Черновик")
-        rule.onNodeWithTag("theme_button").performClick()
-        rule.onNodeWithText("Черновик").assertIsDisplayed()
+    @Test fun loginFormSubmitsAndClearsPassword() {
+        var submitted = false
+        rule.setContent {
+            MaterialTheme {
+                LoginScreen(AuthState.Locked, true, false, {}, { login, password ->
+                    assertEquals("sample_1", login)
+                    assertEquals("test-password", password)
+                    submitted = true
+                })
+            }
+        }
+        rule.onNodeWithTag("login_input").performTextInput("sample_1")
+        rule.onNodeWithTag("password_input").performTextInput("test-password")
+        rule.onNodeWithTag("login_button").performClick()
+        rule.runOnIdle { check(submitted) }
+        rule.onNodeWithTag("login_button").assertIsNotEnabled()
     }
 }
